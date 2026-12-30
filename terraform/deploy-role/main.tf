@@ -90,9 +90,10 @@ resource "aws_iam_role_policy" "deploy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      # Leitura + criação. CreatePolicy não pode ser restrito por tag porque
-      # a policy (e a tag) ainda não existem no momento da criação; o script
-      # aplica cx-mng:true logo em seguida via TagPolicy.
+      # Leitura + criação. CreatePolicy não pode ser restrito por
+      # ResourceTag porque a policy (e a tag) ainda não existem no momento
+      # da criação; o script passa cx-mng:true no próprio CreatePolicy
+      # (ver IAMTagPolicyOnCreate abaixo).
       {
         Sid    = "IAMPolicyReadAndCreate"
         Effect = "Allow"
@@ -123,6 +124,26 @@ resource "aws_iam_role_policy" "deploy" {
         ]
         Resource  = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/*"
         Condition = { StringEquals = { "aws:ResourceTag/cx-mng" = "true" } }
+      },
+      # Tagging na criação: CreatePolicy com Tags também avalia
+      # iam:TagPolicy, e nesse momento a policy ainda não tem tags, então
+      # o statement restrito por ResourceTag abaixo nunca autoriza (policy
+      # nova nascia sem cx-mng:true e era ignorada para sempre). Este
+      # statement permite TagPolicy só quando a request traz cx-mng=true
+      # E a policy ainda não tem a chave cx-mng (Null), ou seja, não vira
+      # uma policy cx-mng=false existente para controle da pipeline.
+      # Risco residual aceito e documentado: ainda permite taguear policy
+      # pré-existente SEM tag; o IAM não tem condição que distinga isso
+      # do tagging-on-creation.
+      {
+        Sid       = "IAMTagPolicyOnCreate"
+        Effect    = "Allow"
+        Action    = "iam:TagPolicy"
+        Resource  = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/*"
+        Condition = {
+          StringEquals = { "aws:RequestTag/cx-mng" = "true" }
+          Null         = { "aws:ResourceTag/cx-mng" = "true" }
+        }
       },
       # TagPolicy: só em policies cx-mng:true e sem permitir que a
       # própria chamada mude a tag de propriedade. Se a request

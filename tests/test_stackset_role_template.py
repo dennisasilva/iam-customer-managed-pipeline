@@ -72,13 +72,32 @@ def _has_cxmng_tag_condition(statement) -> bool:
     return string_equals.get("aws:ResourceTag/cx-mng") == "true"
 
 
+def _is_tag_on_create_statement(statement) -> bool:
+    """Tagging-on-creation statement: TagPolicy ONLY, request must carry
+    cx-mng=true, and the policy must not already carry the cx-mng key
+    (Null), so an existing cx-mng=false policy cannot be flipped into
+    pipeline control. This is what authorizes CreatePolicy with Tags,
+    where no ResourceTag exists yet."""
+    if _actions(statement) != {"iam:TagPolicy"}:
+        return False
+    cond = statement.get("Condition", {})
+    return (
+        cond.get("StringEquals", {}).get("aws:RequestTag/cx-mng") == "true"
+        and cond.get("Null", {}).get("aws:ResourceTag/cx-mng") == "true"
+    )
+
+
+def _is_safely_gated(statement) -> bool:
+    return _has_cxmng_tag_condition(statement) or _is_tag_on_create_statement(statement)
+
+
 def test_destructive_actions_require_cxmng_tag_condition(role_statements):
     """Every destructive IAM action must live in a statement gated by the tag."""
     for statement in role_statements:
         actions = _actions(statement)
         destructive_here = actions & DESTRUCTIVE_ACTIONS
         if destructive_here:
-            assert _has_cxmng_tag_condition(statement), (
+            assert _is_safely_gated(statement), (
                 f"Destructive actions {destructive_here} are NOT gated by the "
                 f"aws:ResourceTag/cx-mng=true condition (Sid={statement.get('Sid')})"
             )
@@ -87,7 +106,7 @@ def test_destructive_actions_require_cxmng_tag_condition(role_statements):
 def test_no_destructive_action_in_unconditioned_statement(role_statements):
     """No statement WITHOUT the tag condition may include a destructive action."""
     for statement in role_statements:
-        if _has_cxmng_tag_condition(statement):
+        if _is_safely_gated(statement):
             continue
         leaked = _actions(statement) & DESTRUCTIVE_ACTIONS
         assert not leaked, (
@@ -119,3 +138,17 @@ def test_no_wildcard_resource_on_destructive_statements(role_statements):
                 f"Destructive statement Sid={statement.get('Sid')} uses "
                 f"Resource '*' instead of an account-scoped ARN"
             )
+
+
+def test_tag_on_create_statement_exists_and_is_tight(role_statements):
+    """CreatePolicy with Tags needs a TagPolicy grant usable at create time:
+    request carries cx-mng=true and the policy has no cx-mng key yet."""
+    on_create = [s for s in role_statements if _is_tag_on_create_statement(s)]
+    assert on_create, (
+        "No IAMTagPolicyOnCreate statement: CreatePolicy with Tags would be "
+        "denied and new policies would be born without cx-mng:true"
+    )
+    for statement in on_create:
+        resource = statement.get("Resource")
+        resources = resource if isinstance(resource, list) else [resource]
+        assert "*" not in resources
