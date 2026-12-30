@@ -12,4 +12,4 @@ PyYAML>=6.0,<7.0
 # Architecture diagram generator (scripts/generate_architecture_diagram.py).
 # Requires Graphviz installed system-wide (brew install graphviz / apt-get install graphviz).
 diagrams>=0.23,<1.0
-pillow>=10.0,<13.0
+pillow>=13.0,<14.0
