@@ -35,7 +35,6 @@ import os
 import re
 import sys
 
-
 # Module-level logger configured in main() so importing the module has no side effects.
 LOG = logging.getLogger(__name__)
 

@@ -1,0 +1,74 @@
+# CI de código (antes do merge). Não substitui a CodePipeline na AWS, que
+# continua sendo quem aplica as policies nas contas com dry-run e approval.
+# Aqui validamos: testes Python, lint, templates CloudFormation e Terraform.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: pytest + ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          pip install "ruff>=0.8,<1.0"
+      - name: Ruff
+        run: ruff check source tests scripts
+      - name: Pytest
+        run: python -m pytest
+
+  cloudformation:
+    name: cfn-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install cfn-lint
+        run: pip install "cfn-lint>=1.0,<2.0"
+      - name: Lint templates
+        run: cfn-lint --non-zero-exit-code error cfn/cx-mng-pipeline.yaml cfn/cx-mng-stackset-deploy-role.yaml
+
+  terraform:
+    name: terraform fmt + validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+      - name: Format check
+        run: terraform fmt -check -recursive terraform/
+      - name: Validate pipeline module
+        working-directory: terraform
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: Validate deploy-role module
+        working-directory: terraform/deploy-role
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate

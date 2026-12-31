@@ -40,11 +40,10 @@ import logging
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 from botocore.config import Config
-
 
 logging.basicConfig(
     format="%(asctime)s %(levelname)-8s [%(filename)s:%(lineno)d] %(message)s",
@@ -217,12 +216,17 @@ def load_state(s3_client, account_id: str, state_bucket: str) -> dict:
         return {}
 
 
-def save_state(s3_client, account_id: str, state: dict, state_bucket: str) -> None:
-    """Persist ``state/<account_id>.json`` to S3, stamping ``last_execution`` in UTC."""
+def save_state(s3_client, account_id: str, state: dict, state_bucket: str) -> bool:
+    """Persist ``state/<account_id>.json`` to S3, stamping ``last_execution`` in UTC.
+
+    Returns True on success (or when no state bucket is configured) and
+    False when the write fails, so callers can count it as a run failure
+    instead of silently desynchronizing state from reality.
+    """
     if not state_bucket:
-        return
+        return True
     try:
-        state["last_execution"] = datetime.now(timezone.utc).isoformat()
+        state["last_execution"] = datetime.now(UTC).isoformat()
         s3_client.put_object(
             Bucket=state_bucket,
             Key=f"state/{account_id}.json",
@@ -233,8 +237,10 @@ def save_state(s3_client, account_id: str, state: dict, state_bucket: str) -> No
             "[%s] State saved to s3://%s/state/%s.json",
             account_id, state_bucket, account_id,
         )
+        return True
     except Exception as exc:  # noqa: BLE001
         LOG.error("[%s] Could not save state: %s", account_id, exc)
+        return False
 
 
 def diff_policy(account_id: str, policy_name: str, old_doc: dict, new_doc: dict) -> None:
@@ -354,8 +360,15 @@ def get_iam_client(account_id: str):
 # --------------------------------------------------------------------------- #
 
 
-def create_update_customer_managed_policy(args: argparse.Namespace) -> None:
-    """Iterate every assignment and create or update each policy on each target account."""
+def create_update_customer_managed_policy(args: argparse.Namespace) -> list:
+    """Iterate every assignment and create or update each policy on each target account.
+
+    Returns a list of human-readable failure strings (empty on full
+    success). Per-policy failures are aggregated instead of aborting the
+    run, but they are no longer swallowed: ``main()`` turns a non-empty
+    list into a non-zero exit code.
+    """
+    failures: list = []
     s3_client = boto3.client("s3", config=BOTO3_CONFIG) if args.state_bucket else None
     log_prefix = "[DRY-RUN] " if args.dry_run else ""
 
@@ -455,7 +468,7 @@ def create_update_customer_managed_policy(args: argparse.Namespace) -> None:
                             # already at the cap, drop the oldest non-default version first.
                             versions = iam.list_policy_versions(PolicyArn=policy_arn)["Versions"]
                             if len(versions) >= 5:
-                                oldest = sorted(versions, key=lambda v: v["CreateDate"])[0]
+                                oldest = min(versions, key=lambda v: v["CreateDate"])
                                 iam.delete_policy_version(
                                     PolicyArn=policy_arn, VersionId=oldest["VersionId"]
                                 )
@@ -474,7 +487,7 @@ def create_update_customer_managed_policy(args: argparse.Namespace) -> None:
                                 "arn": policy_arn,
                                 "version_id": response["PolicyVersion"]["VersionId"],
                                 "policy_hash": repo_hash,
-                                "last_deployed": datetime.now(timezone.utc).isoformat(),
+                                "last_deployed": datetime.now(UTC).isoformat(),
                             }
                             LOG.info("[%s] '%s' updated.", account_id, policy_name)
 
@@ -482,13 +495,15 @@ def create_update_customer_managed_policy(args: argparse.Namespace) -> None:
                         # Policy does not exist yet → create it.
                         LOG.info("%s[%s] CREATE '%s'", log_prefix, account_id, policy_name)
                         if not args.dry_run:
-                            response = iam.create_policy(
-                                PolicyName=policy_name,
-                                Path=path,
-                                PolicyDocument=json.dumps(policy_document),
-                                Description=description,
-                            )
-                            policy_arn = response["Policy"]["Arn"]
+                            # Tags go directly in CreatePolicy: the deploy
+                            # role only allows a standalone TagPolicy on
+                            # policies that ALREADY carry cx-mng:true, so a
+                            # create-then-tag sequence could never tag a
+                            # brand-new policy (it was born orphaned and
+                            # skipped forever after). Tagging on creation is
+                            # authorized by the role's
+                            # IAMTagPolicyOnCreate statement, which requires
+                            # the request to carry cx-mng=true.
                             # filter_tags has already stripped any repo-supplied
                             # ``cx-mng`` entry, so prepending the reserved tag
                             # here cannot collide with user tags.
@@ -496,23 +511,38 @@ def create_update_customer_managed_policy(args: argparse.Namespace) -> None:
                                 [{"Key": RESERVED_TAG_KEY, "Value": RESERVED_TAG_VALUE}]
                                 + policy_tags
                             )
-                            iam.tag_policy(PolicyArn=policy_arn, Tags=tags_to_apply)
+                            response = iam.create_policy(
+                                PolicyName=policy_name,
+                                Path=path,
+                                PolicyDocument=json.dumps(policy_document),
+                                Description=description,
+                                Tags=tags_to_apply,
+                            )
+                            policy_arn = response["Policy"]["Arn"]
 
                             policies_state[policy_name] = {
                                 "arn": policy_arn,
                                 "version_id": "v1",
                                 "policy_hash": repo_hash,
-                                "last_deployed": datetime.now(timezone.utc).isoformat(),
+                                "last_deployed": datetime.now(UTC).isoformat(),
                             }
                             LOG.info("[%s] '%s' created.", account_id, policy_name)
 
                     except Exception as exc:  # noqa: BLE001 - per-policy failures must not stop the run
                         LOG.error("[%s] Error on '%s': %s", account_id, policy_name, exc)
+                        failures.append(
+                            f"create/update [{account_id}] '{policy_name}': {exc}"
+                        )
 
                 if not args.dry_run and s3_client:
                     state["account_id"] = account_id
                     state["policies"] = policies_state
-                    save_state(s3_client, account_id, state, args.state_bucket)
+                    if not save_state(s3_client, account_id, state, args.state_bucket):
+                        failures.append(
+                            f"create/update [{account_id}]: could not save state"
+                        )
+
+    return failures
 
 
 # --------------------------------------------------------------------------- #
@@ -540,8 +570,13 @@ def get_previously_managed_accounts(s3_client, state_bucket: str) -> set:
         return set()
 
 
-def delete_customer_managed_policy(args: argparse.Namespace) -> None:
-    """Remove pipeline-managed policies that are no longer referenced by any assignment."""
+def delete_customer_managed_policy(args: argparse.Namespace) -> list:
+    """Remove pipeline-managed policies that are no longer referenced by any assignment.
+
+    Returns a list of human-readable failure strings (empty on full
+    success), aggregated the same way as the create/update phase.
+    """
+    failures: list = []
     s3_client = boto3.client("s3", config=BOTO3_CONFIG) if args.state_bucket else None
     log_prefix = "[DRY-RUN] " if args.dry_run else ""
 
@@ -607,12 +642,14 @@ def delete_customer_managed_policy(args: argparse.Namespace) -> None:
                     LOG.info("[%s] '%s' deleted.", account_id, policy_name)
             except Exception as exc:  # noqa: BLE001
                 LOG.error("[%s] Error deleting '%s': %s", account_id, policy_name, exc)
+                failures.append(f"delete [{account_id}] '{policy_name}': {exc}")
 
         if not args.dry_run and s3_client:
             state["account_id"] = account_id
             state["policies"] = policies_state
             if policies_state:
-                save_state(s3_client, account_id, state, args.state_bucket)
+                if not save_state(s3_client, account_id, state, args.state_bucket):
+                    failures.append(f"delete [{account_id}]: could not save state")
             elif account_id in removed_accounts:
                 # Account is gone from assignments and has no policies left — drop its state file.
                 try:
@@ -621,7 +658,12 @@ def delete_customer_managed_policy(args: argparse.Namespace) -> None:
                     )
                     LOG.info("[%s] State removed from S3.", account_id)
                 except Exception as exc:  # noqa: BLE001
-                    LOG.warning("[%s] Could not remove state: %s", account_id, exc)
+                    LOG.error("[%s] Could not remove state: %s", account_id, exc)
+                    failures.append(
+                        f"delete [{account_id}]: could not remove state: {exc}"
+                    )
+
+    return failures
 
 
 # --------------------------------------------------------------------------- #
@@ -630,10 +672,29 @@ def delete_customer_managed_policy(args: argparse.Namespace) -> None:
 
 
 def main() -> int:
-    """Run create/update first, then delete. Always returns 0 (per-policy errors are logged)."""
+    """Run create/update first, then delete. Return 1 if anything failed.
+
+    Both phases always run (a failure in create/update must not skip the
+    delete sweep, and vice versa), per-policy/per-account failures are
+    aggregated, and the exit code is honest: a pipeline run that failed
+    on half the accounts must not report green to CodePipeline.
+    """
     args = parse_args()
-    create_update_customer_managed_policy(args)
-    delete_customer_managed_policy(args)
+    failures: list = []
+    for phase in (create_update_customer_managed_policy, delete_customer_managed_policy):
+        try:
+            failures.extend(phase(args) or [])
+        except Exception as exc:  # noqa: BLE001 - phase-level failure (e.g. AssumeRole)
+            LOG.error("Phase %s failed: %s", phase.__name__, exc)
+            failures.append(f"{phase.__name__}: {exc}")
+    if failures:
+        LOG.error(
+            "Deploy finished with %d failure(s):\n  - %s",
+            len(failures),
+            "\n  - ".join(failures),
+        )
+        return 1
+    LOG.info("Deploy finished successfully.")
     return 0
 
 

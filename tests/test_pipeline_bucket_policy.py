@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-
 TEMPLATE = (
     Path(__file__).resolve().parent.parent / "cfn" / "cx-mng-pipeline.yaml"
 )
@@ -22,7 +21,7 @@ class _CfnLoader(yaml.SafeLoader):
     """YAML loader that tolerates CloudFormation ``!Sub`` / ``!GetAtt`` tags."""
 
 
-def _ignore_unknown(loader, tag_suffix, node):  # noqa: ANN001
+def _ignore_unknown(loader, tag_suffix, node):
     if isinstance(node, yaml.ScalarNode):
         return loader.construct_scalar(node)
     if isinstance(node, yaml.SequenceNode):

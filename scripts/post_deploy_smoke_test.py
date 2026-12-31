@@ -34,12 +34,11 @@ Usage:
 
 import argparse
 import sys
-from dataclasses import dataclass, field
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
-
 
 # Status considered acceptable for a successful deployment.
 HEALTHY_STACK_STATUSES = {
@@ -219,7 +218,7 @@ def check_codestar_connection(codeconnections, naming_filter: str) -> bool:
 # --------------------------------------------------------------------------- #
 
 
-def main() -> int:  # noqa: PLR0915 - one-shot script with linear setup
+def main() -> int:
     """Run every check, log results, return an aggregate exit code."""
     args = parse_args()
 

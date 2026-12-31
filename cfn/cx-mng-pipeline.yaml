@@ -153,6 +153,15 @@
 
     CxMngGitHubRepository:
       Type: AWS::CodeStar::GitHubRepository
+      # Legacy optional resource: AWS::CodeStar::GitHubRepository belongs to a
+      # service shut down on 2024-07-25 (cfn-lint E3710). Kept for existing
+      # stacks; removing it is a structural decision for the owner, so the
+      # rule is suppressed for this resource only.
+      Metadata:
+        cfn-lint:
+          config:
+            ignore_checks:
+              - E3710
       Properties:
         Code:
           S3:

@@ -1,0 +1,6 @@
+[tool.ruff.lint]
+# EXE001: os scripts têm shebang, mas são sempre invocados via `python3 <arquivo>`
+# (buildspecs do CodeBuild fazem chmod +x antes) e o modo executável não é
+# preservado em todos os fluxos de upload. Regra suprimida pontualmente;
+# todas as demais regras padrão do Ruff continuam ativas na CI.
+ignore = ["EXE001"]

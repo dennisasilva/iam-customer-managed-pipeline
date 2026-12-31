@@ -57,10 +57,11 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # Read + create actions. CreatePolicy cannot be gated by a tag
-              # condition because the policy (and therefore its tag) does not
-              # exist yet at create time; the deploy script applies cx-mng:true
-              # immediately afterwards via TagPolicy.
+              # Read + create actions. CreatePolicy cannot be gated by a
+              # ResourceTag condition because the policy (and therefore its
+              # tag) does not exist yet at create time; the deploy script
+              # passes cx-mng:true in the CreatePolicy request itself (see
+              # IAMTagPolicyOnCreate below).
               - Sid: IAMPolicyReadAndCreate
                 Effect: Allow
                 Action:
@@ -88,6 +89,26 @@ Resources:
                 Resource: !Sub 'arn:aws:iam::${AWS::AccountId}:policy/*'
                 Condition:
                   StringEquals:
+                    'aws:ResourceTag/cx-mng': 'true'
+              # Tagging on creation: CreatePolicy with Tags also evaluates
+              # iam:TagPolicy, and at that moment the policy has no tags
+              # yet, so the ResourceTag-gated statement below can never
+              # authorize it (new policies were born without cx-mng:true
+              # and skipped forever). This statement allows TagPolicy only
+              # when the request itself carries cx-mng=true AND the policy
+              # does not already carry the cx-mng key (Null), so it cannot
+              # flip an existing cx-mng=false policy into pipeline control.
+              # Residual risk, accepted and documented: it can still tag a
+              # pre-existing UNTAGGED policy; IAM offers no condition that
+              # distinguishes tagging-on-creation from that case.
+              - Sid: IAMTagPolicyOnCreate
+                Effect: Allow
+                Action: iam:TagPolicy
+                Resource: !Sub 'arn:aws:iam::${AWS::AccountId}:policy/*'
+                Condition:
+                  StringEquals:
+                    'aws:RequestTag/cx-mng': 'true'
+                  'Null':
                     'aws:ResourceTag/cx-mng': 'true'
               # TagPolicy is further constrained so the ownership tag can
               # never be flipped away from "true" in a single request. If

@@ -11,7 +11,6 @@ import boto3
 import pytest
 from moto import mock_aws
 
-
 # --------------------------------------------------------------------------- #
 # policy_hash
 # --------------------------------------------------------------------------- #
@@ -239,6 +238,7 @@ def test_validate_account_id_includes_context_in_error(deploy_module):
 
 
 import re as _re  # for the IAM RoleSessionName regex check
+
 IAM_SESSION_NAME_PATTERN = _re.compile(r"^[\w+=,.@-]{2,64}$")
 
 
@@ -325,8 +325,7 @@ def test_build_session_name_matches_iam_regex(deploy_module, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-import argparse  # noqa: E402 - intentional late import for orchestration tests
-
+import argparse
 
 # All target accounts in tests use moto's default account ID — moto routes
 # assume_role-into-self correctly without needing real cross-account setup.
@@ -374,7 +373,7 @@ def _write_assignment(folder, *, sid: str, target: list, policies: list):
     return str(folder)
 
 
-def _write_policy(folder, *, name: str, doc: dict = None, path: str = "/", tags: list = None):
+def _write_policy(folder, *, name: str, doc: dict | None = None, path: str = "/", tags: list | None = None):
     """Write a single policy template JSON file into ``folder``."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{name}.json").write_text(json.dumps({
@@ -801,7 +800,7 @@ def test_get_iam_client_applies_boto3_config(deploy_module, aws_credentials):
 # --- ExternalId behavior --- #
 
 
-from unittest.mock import MagicMock, patch  # noqa: E402
+from unittest.mock import MagicMock, patch
 
 
 def _make_sts_mock_returning_creds():
@@ -949,3 +948,88 @@ def test_create_update_handles_five_version_cap(
     default = next(v for v in versions_after if v["IsDefaultVersion"])
     fetched = iam.get_policy_version(PolicyArn=policy_arn, VersionId=default["VersionId"])
     assert fetched["PolicyVersion"]["Document"] == new_doc
+
+
+# --------------------------------------------------------------------------- #
+# Exit code honesty — failures are aggregated, main() returns non-zero
+# --------------------------------------------------------------------------- #
+
+
+def test_main_returns_zero_when_both_phases_succeed(deploy_module, monkeypatch):
+    """No failures in either phase -> exit code 0."""
+    monkeypatch.setattr(deploy_module, "parse_args", lambda: argparse.Namespace())
+    monkeypatch.setattr(
+        deploy_module, "create_update_customer_managed_policy", lambda args: []
+    )
+    monkeypatch.setattr(
+        deploy_module, "delete_customer_managed_policy", lambda args: []
+    )
+    assert deploy_module.main() == 0
+
+
+def test_main_returns_one_when_a_phase_reports_failures(deploy_module, monkeypatch):
+    """Aggregated per-policy failures -> exit code 1, delete phase still runs."""
+    calls = []
+    monkeypatch.setattr(deploy_module, "parse_args", lambda: argparse.Namespace())
+    monkeypatch.setattr(
+        deploy_module,
+        "create_update_customer_managed_policy",
+        lambda args: ["create/update [111111111111] 'P': AccessDenied"],
+    )
+    monkeypatch.setattr(
+        deploy_module,
+        "delete_customer_managed_policy",
+        lambda args: calls.append("delete") or [],
+    )
+    assert deploy_module.main() == 1
+    assert calls == ["delete"]
+
+
+def test_main_returns_one_when_a_phase_raises(deploy_module, monkeypatch):
+    """Phase-level failure (e.g. AssumeRole) -> exit code 1, other phase runs."""
+    calls = []
+
+    def _boom(args):
+        raise RuntimeError("AssumeRole denied")
+
+    monkeypatch.setattr(deploy_module, "parse_args", lambda: argparse.Namespace())
+    monkeypatch.setattr(deploy_module, "create_update_customer_managed_policy", _boom)
+    monkeypatch.setattr(
+        deploy_module,
+        "delete_customer_managed_policy",
+        lambda args: calls.append("delete") or [],
+    )
+    assert deploy_module.main() == 1
+    assert calls == ["delete"]
+
+
+def test_create_update_aggregates_per_policy_failures(
+    deploy_module, monkeypatch, tmp_path
+):
+    """A failing policy is reported in the returned failures, not swallowed."""
+
+    class _NoSuchEntity(Exception):
+        pass
+
+    class _Exceptions:
+        NoSuchEntityException = _NoSuchEntity
+
+    class _FakeIam:
+        exceptions = _Exceptions()
+
+        def get_policy(self, PolicyArn):
+            raise RuntimeError("AccessDenied: not authorized")
+
+    monkeypatch.setattr(deploy_module, "get_iam_client", lambda account_id: _FakeIam())
+    assignments_folder = _write_assignment(
+        tmp_path / "assignments",
+        sid="X", target=[DEFAULT_ACCOUNT], policies=["BoomPolicy"],
+    )
+    policies_folder = _write_policy(tmp_path / "policies", name="BoomPolicy")
+    args = _build_args(assignments_folder=assignments_folder, policies_folder=policies_folder)
+
+    failures = deploy_module.create_update_customer_managed_policy(args)
+
+    assert len(failures) == 1
+    assert "BoomPolicy" in failures[0]
+    assert DEFAULT_ACCOUNT in failures[0]
