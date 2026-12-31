@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-
 TEMPLATE = (
     Path(__file__).resolve().parent.parent
     / "cfn"
@@ -37,7 +36,7 @@ class _CfnLoader(yaml.SafeLoader):
     """YAML loader that tolerates CloudFormation ``!Sub`` / ``!Ref`` tags."""
 
 
-def _ignore_unknown(loader, tag_suffix, node):  # noqa: ANN001
+def _ignore_unknown(loader, tag_suffix, node):
     if isinstance(node, yaml.ScalarNode):
         return loader.construct_scalar(node)
     if isinstance(node, yaml.SequenceNode):

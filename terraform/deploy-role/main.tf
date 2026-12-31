@@ -136,10 +136,10 @@ resource "aws_iam_role_policy" "deploy" {
       # pré-existente SEM tag; o IAM não tem condição que distinga isso
       # do tagging-on-creation.
       {
-        Sid       = "IAMTagPolicyOnCreate"
-        Effect    = "Allow"
-        Action    = "iam:TagPolicy"
-        Resource  = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/*"
+        Sid      = "IAMTagPolicyOnCreate"
+        Effect   = "Allow"
+        Action   = "iam:TagPolicy"
+        Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/*"
         Condition = {
           StringEquals = { "aws:RequestTag/cx-mng" = "true" }
           Null         = { "aws:ResourceTag/cx-mng" = "true" }
@@ -151,24 +151,24 @@ resource "aws_iam_role_policy" "deploy" {
       # omitir o key, a tag existente é preservada pelas semânticas
       # de merge do TagPolicy.
       {
-        Sid    = "IAMTagPolicyOnlyPreservingOwnership"
-        Effect = "Allow"
-        Action = "iam:TagPolicy"
+        Sid      = "IAMTagPolicyOnlyPreservingOwnership"
+        Effect   = "Allow"
+        Action   = "iam:TagPolicy"
         Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/*"
         Condition = {
-          StringEquals = { "aws:ResourceTag/cx-mng" = "true" }
+          StringEquals         = { "aws:ResourceTag/cx-mng" = "true" }
           StringEqualsIfExists = { "aws:RequestTag/cx-mng" = "true" }
         }
       },
       # UntagPolicy: só em policies cx-mng:true e nunca podendo
       # remover a própria tag `cx-mng` (via aws:TagKeys).
       {
-        Sid    = "IAMUntagPolicyExceptOwnership"
-        Effect = "Allow"
-        Action = "iam:UntagPolicy"
+        Sid      = "IAMUntagPolicyExceptOwnership"
+        Effect   = "Allow"
+        Action   = "iam:UntagPolicy"
         Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/*"
         Condition = {
-          StringEquals = { "aws:ResourceTag/cx-mng" = "true" }
+          StringEquals                   = { "aws:ResourceTag/cx-mng" = "true" }
           "ForAllValues:StringNotEquals" = { "aws:TagKeys" = ["cx-mng"] }
         }
       },

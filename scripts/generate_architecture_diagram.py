@@ -23,8 +23,6 @@ Run from the project root::
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
-
 from diagrams import Cluster, Diagram, Edge
 from diagrams.aws.devtools import Codebuild, Codepipeline, Codestar
 from diagrams.aws.management import Cloudformation
@@ -32,7 +30,7 @@ from diagrams.aws.security import IAMPermissions, IAMRole
 from diagrams.aws.storage import S3
 from diagrams.custom import Custom
 from diagrams.onprem.vcs import Github
-
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = ROOT / "images"
@@ -50,17 +48,17 @@ STEP_DESCRIPTIONS: list[tuple[int, str]] = [
     (1, "GitHub push aciona o CodeStar Connection."),
     (2, "CodeStar puxa o código para a stage Source do CodePipeline."),
     (3, "Stage Template Validation valida JSONs (PolicyName único, Path, Account IDs)."),
-    (4, "Stage Role Validation confirma que a role 'deploy-customer-managed-policy' "
-        "está acessível em cada conta-alvo via sts:AssumeRole."),
+    (4, ("Stage Role Validation confirma que a role 'deploy-customer-managed-policy' "
+        "está acessível em cada conta-alvo via sts:AssumeRole.")),
     (5, "Stage DryRun lê o state em S3 e mostra o diff (sem mutar IAM)."),
     (6, "Approval (manual, opcional): operador revisa o DryRun e aprova/rejeita."),
-    (7, "Stage CustomerManagedPolicies executa o deploy efetivo "
-        "(grava state em S3 a cada operação bem-sucedida)."),
-    (8, "Deploy stage assume a role deploy-customer-managed-policy em cada conta spoke "
-        "(1..N contas em paralelo) passando sts:ExternalId."),
-    (9, "Em cada conta spoke, a role assumida cria/atualiza/deleta as IAM Customer-Managed "
+    (7, ("Stage CustomerManagedPolicies executa o deploy efetivo "
+        "(grava state em S3 a cada operação bem-sucedida).")),
+    (8, ("Deploy stage assume a role deploy-customer-managed-policy em cada conta spoke "
+        "(1..N contas em paralelo) passando sts:ExternalId.")),
+    (9, ("Em cada conta spoke, a role assumida cria/atualiza/deleta as IAM Customer-Managed "
         "Policies (todas marcadas com tag cx-mng:true). O ciclo se repete em paralelo "
-        "para cada conta-alvo da OU."),
+        "para cada conta-alvo da OU.")),
 ]
 
 
@@ -162,20 +160,22 @@ def build_base_diagram():
         codestar = Codestar("CodeStar\nConnection")
         github >> _step(1) >> codestar
 
-        with Cluster("Pipeline Account (cx-mng-pipeline)"):
-            with Cluster("Pipeline Stages"):
-                source = Codepipeline("Source")
-                tpl_validation = Codebuild("Template\nValidation")
-                role_validation = Codebuild("Role\nValidation")
-                dry_run = Codebuild("DryRun")
-                approval = Codebuild("Approval\n(manual,\noptional)")
-                deploy = Codebuild("Customer\nManaged\nPolicies")
+        with (
+            Cluster("Pipeline Account (cx-mng-pipeline)"),
+            Cluster("Pipeline Stages"),
+        ):
+            source = Codepipeline("Source")
+            tpl_validation = Codebuild("Template\nValidation")
+            role_validation = Codebuild("Role\nValidation")
+            dry_run = Codebuild("DryRun")
+            approval = Codebuild("Approval\n(manual,\noptional)")
+            deploy = Codebuild("Customer\nManaged\nPolicies")
 
-                source >> _step(3) >> tpl_validation
-                tpl_validation >> _step(4) >> role_validation
-                role_validation >> _step(5) >> dry_run
-                dry_run >> _step(6) >> approval
-                approval >> _step(7) >> deploy
+            source >> _step(3) >> tpl_validation
+            tpl_validation >> _step(4) >> role_validation
+            role_validation >> _step(5) >> dry_run
+            dry_run >> _step(6) >> approval
+            approval >> _step(7) >> deploy
 
         # Bucket de artefatos / state — fora do cluster Pipeline Account
         # para o cluster do pipeline ficar mais estreito e não empurrar o

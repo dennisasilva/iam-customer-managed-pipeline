@@ -11,7 +11,6 @@ import boto3
 import pytest
 from moto import mock_aws
 
-
 # --------------------------------------------------------------------------- #
 # policy_hash
 # --------------------------------------------------------------------------- #
@@ -239,6 +238,7 @@ def test_validate_account_id_includes_context_in_error(deploy_module):
 
 
 import re as _re  # for the IAM RoleSessionName regex check
+
 IAM_SESSION_NAME_PATTERN = _re.compile(r"^[\w+=,.@-]{2,64}$")
 
 
@@ -325,8 +325,7 @@ def test_build_session_name_matches_iam_regex(deploy_module, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-import argparse  # noqa: E402 - intentional late import for orchestration tests
-
+import argparse
 
 # All target accounts in tests use moto's default account ID — moto routes
 # assume_role-into-self correctly without needing real cross-account setup.
@@ -374,7 +373,7 @@ def _write_assignment(folder, *, sid: str, target: list, policies: list):
     return str(folder)
 
 
-def _write_policy(folder, *, name: str, doc: dict = None, path: str = "/", tags: list = None):
+def _write_policy(folder, *, name: str, doc: dict | None = None, path: str = "/", tags: list | None = None):
     """Write a single policy template JSON file into ``folder``."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{name}.json").write_text(json.dumps({
@@ -801,7 +800,7 @@ def test_get_iam_client_applies_boto3_config(deploy_module, aws_credentials):
 # --- ExternalId behavior --- #
 
 
-from unittest.mock import MagicMock, patch  # noqa: E402
+from unittest.mock import MagicMock, patch
 
 
 def _make_sts_mock_returning_creds():

@@ -40,11 +40,10 @@ import logging
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 from botocore.config import Config
-
 
 logging.basicConfig(
     format="%(asctime)s %(levelname)-8s [%(filename)s:%(lineno)d] %(message)s",
@@ -227,7 +226,7 @@ def save_state(s3_client, account_id: str, state: dict, state_bucket: str) -> bo
     if not state_bucket:
         return True
     try:
-        state["last_execution"] = datetime.now(timezone.utc).isoformat()
+        state["last_execution"] = datetime.now(UTC).isoformat()
         s3_client.put_object(
             Bucket=state_bucket,
             Key=f"state/{account_id}.json",
@@ -469,7 +468,7 @@ def create_update_customer_managed_policy(args: argparse.Namespace) -> list:
                             # already at the cap, drop the oldest non-default version first.
                             versions = iam.list_policy_versions(PolicyArn=policy_arn)["Versions"]
                             if len(versions) >= 5:
-                                oldest = sorted(versions, key=lambda v: v["CreateDate"])[0]
+                                oldest = min(versions, key=lambda v: v["CreateDate"])
                                 iam.delete_policy_version(
                                     PolicyArn=policy_arn, VersionId=oldest["VersionId"]
                                 )
@@ -488,7 +487,7 @@ def create_update_customer_managed_policy(args: argparse.Namespace) -> list:
                                 "arn": policy_arn,
                                 "version_id": response["PolicyVersion"]["VersionId"],
                                 "policy_hash": repo_hash,
-                                "last_deployed": datetime.now(timezone.utc).isoformat(),
+                                "last_deployed": datetime.now(UTC).isoformat(),
                             }
                             LOG.info("[%s] '%s' updated.", account_id, policy_name)
 
@@ -525,7 +524,7 @@ def create_update_customer_managed_policy(args: argparse.Namespace) -> list:
                                 "arn": policy_arn,
                                 "version_id": "v1",
                                 "policy_hash": repo_hash,
-                                "last_deployed": datetime.now(timezone.utc).isoformat(),
+                                "last_deployed": datetime.now(UTC).isoformat(),
                             }
                             LOG.info("[%s] '%s' created.", account_id, policy_name)
 

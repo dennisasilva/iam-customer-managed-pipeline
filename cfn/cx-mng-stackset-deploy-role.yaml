@@ -108,7 +108,7 @@ Resources:
                 Condition:
                   StringEquals:
                     'aws:RequestTag/cx-mng': 'true'
-                  Null:
+                  'Null':
                     'aws:ResourceTag/cx-mng': 'true'
               # TagPolicy is further constrained so the ownership tag can
               # never be flipped away from "true" in a single request. If

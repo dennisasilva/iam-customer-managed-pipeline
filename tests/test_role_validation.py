@@ -7,7 +7,6 @@ import boto3
 import pytest
 from moto import mock_aws
 
-
 # --------------------------------------------------------------------------- #
 # get_target_accounts — pure-function tests, no AWS
 # --------------------------------------------------------------------------- #
@@ -159,7 +158,7 @@ def test_role_validation_boto3_config_has_expected_settings(role_validation_modu
 # --- ExternalId behavior --- #
 
 
-from unittest.mock import MagicMock, patch  # noqa: E402
+from unittest.mock import MagicMock, patch
 
 
 def _make_sts_mock_returning_creds():

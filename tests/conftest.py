@@ -7,12 +7,10 @@ using ``importlib.util`` and expose them as fixtures.
 """
 
 import importlib.util
-import os
 import sys
 from pathlib import Path
 
 import pytest
-
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
